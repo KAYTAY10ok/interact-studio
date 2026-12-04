@@ -253,6 +253,8 @@ int autosaveAndRecovery(const QTemporaryDir &dir) {
 }
 
 int main(int argc, char **argv) {
+    // These tests drive Qt dialog buttons directly, including on macOS.
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
 #ifdef Q_OS_MAC
     QStandardPaths::setTestModeEnabled(true);
