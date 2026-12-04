@@ -28,7 +28,8 @@ fetch_source qtermwidget 58981da1625810aa0a3dcc605bacba73f580ccdd \
     3dbf89156acf68a91788ccf6b81cfd5f46aaa0c4ee8d213ec12d4e015a3d69ca "$staging/qtermwidget"
 
 cmake -S "$staging/lxqt" -B "$staging/lxqt-build" \
-    -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$qt_prefix" \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 cmake --build "$staging/lxqt-build" --target install
 
 cmake -S "$staging/qtermwidget" -B "$staging/terminal-build" \
