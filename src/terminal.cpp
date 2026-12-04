@@ -132,6 +132,7 @@ void Terminal::openSession(const QString &title, const QString &program, const Q
     view->setScrollBarPosition(QTermWidgetInterface::ScrollBarRight);
     view->setHistorySize(4000);
     view->setConfirmMultilinePaste(true);
+    view->setAutoClose(false);
     prepareProcess(view, workspace, executable, args);
 
     view->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -143,7 +144,9 @@ void Terminal::openSession(const QString &title, const QString &program, const Q
         menu.addAction(QObject::tr("Find…"), view, &QTermWidget::toggleShowSearchBar);
         menu.exec(view->mapToGlobal(point));
     });
-    connect(view, &QTermWidget::finished, this, [this, view, title]() {
+    // With auto-close disabled, QTermWidget keeps the display and signals a title change on exit.
+    connect(view, &QTermWidget::titleChanged, this, [this, view, title]() {
+        if (view->getShellPID() > 0) return;
         const int index = tabs->indexOf(view);
         if (index >= 0) tabs->setTabText(index, tr("%1 · finished").arg(title));
     });

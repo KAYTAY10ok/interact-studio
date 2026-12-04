@@ -62,6 +62,15 @@ int main(int argc, char **argv)
     auto *tabs = terminal.findChild<QTabWidget *>("terminalTabs");
     if (!until([&] { return tabs->tabText(0).contains("finished"); }))
         return failure("Missing session completion");
+    QWidget *display = nullptr;
+    for (auto *child : view->findChildren<QWidget *>()) {
+        if (child->inherits("Konsole::TerminalDisplay")) {
+            display = child;
+            break;
+        }
+    }
+    if (!display || !display->isVisible())
+        return failure("The completed session hid its terminal output");
     terminal.launchShell();
     if (tabs->count() != 2 || tabs->currentIndex() != 1)
         return failure("Second interactive session did not open");
