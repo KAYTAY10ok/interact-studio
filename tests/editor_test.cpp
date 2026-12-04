@@ -32,10 +32,10 @@ int fail(const char *message) {
 }
 
 // The test must dismiss the intended modal, using its actual Cancel button.
-void cancelNextDialog(const QString &title, bool &seen) {
-    QTimer::singleShot(0, [title, &seen] {
+void cancelNextDialog(const QString &prompt, bool &seen) {
+    QTimer::singleShot(0, [prompt, &seen] {
         auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        if (box && box->windowTitle() == title && box->button(QMessageBox::Cancel)) {
+        if (box && box->text().startsWith(prompt) && box->button(QMessageBox::Cancel)) {
             seen = true;
             box->button(QMessageBox::Cancel)->click();
         }
@@ -286,12 +286,12 @@ int main(int argc, char **argv) {
     view->insertPlainText("// edits");
     if (!writeFile(path, "external change")) return fail("Unable to simulate external write");
     bool conflictSeen = false;
-    cancelNextDialog("File changed on disk", conflictSeen);
+    cancelNextDialog("Replace the current disk version of ", conflictSeen);
     if (editor.save() || !conflictSeen || readFile(path) != "external change" || !view->document()->isModified())
         return fail("Cancelling a conflict lost the external change or unsaved edits");
 
     bool closeSeen = false;
-    cancelNextDialog("Unsaved changes", closeSeen);
+    cancelNextDialog("Save changes to ", closeSeen);
     editor.closeCurrent();
     if (!closeSeen || editor.count() != 1 || editor.currentText() != view)
         return fail("Cancelling close lost the dirty tab");
