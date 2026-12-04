@@ -27,6 +27,7 @@ public:
     ~StudioWindow() override;
     bool openFile(QString path);
     Editor* editor() const { return tabs; }
+    QString workspacePath() const { return project; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -63,7 +64,9 @@ private:
     void syncState();
     void applyAppearance(QFont font, QColor color);
     void setProject(QString path);
+    void openWorkspace(const QString& path);
     void chooseProject();
+    void chooseRecentProject();
     void rememberWorkspace();
     void showPalette();
     void runTask(bool tests = false);

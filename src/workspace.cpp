@@ -14,6 +14,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -28,9 +29,11 @@
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
 #include <QUrl>
@@ -43,6 +46,7 @@ constexpr int PathRole = Qt::UserRole;
 constexpr int LineRole = Qt::UserRole + 1;
 constexpr int StatusRole = Qt::UserRole + 2;
 constexpr int LiteralPathRole = Qt::UserRole + 3;
+constexpr int ColumnRole = Qt::UserRole + 4;
 
 QVBoxLayout *pageLayout(QStackedWidget *pages, const QString &title) {
     auto *page = new QWidget;
@@ -50,6 +54,7 @@ QVBoxLayout *pageLayout(QStackedWidget *pages, const QString &title) {
     layout->setContentsMargins(9, 10, 9, 6);
     layout->setSpacing(7);
     auto *caption = new QLabel(title);
+    caption->setObjectName("workspaceSection");
     QFont font = caption->font();
     font.setBold(true);
     font.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
@@ -62,9 +67,9 @@ QVBoxLayout *pageLayout(QStackedWidget *pages, const QString &title) {
 class FileIcons final : public QFileIconProvider {
 public:
     FileIcons()
-        : folder_(draw("#d6ae76", true)), plain_(draw("#9aa8bb")),
-          cpp_(draw("#8faedc")), rust_(draw("#dd9878")),
-          script_(draw("#d5bd75")), text_(draw("#7ebaaa")) {}
+        : folder_(draw("#bc9aff", true)), plain_(draw("#a6acc9")),
+          cpp_(draw("#75b2ff")), rust_(draw("#ff899f")),
+          script_(draw("#f1ce85")), text_(draw("#83e8b1")) {}
 
     QIcon icon(const QFileInfo &info) const override {
         if (info.isDir()) return folder_;
@@ -97,9 +102,9 @@ private:
     }
 };
 
-QString jsonText(const QJsonObject &field) {
-    if (field.contains("text")) return field.value("text").toString();
-    return QString::fromUtf8(QByteArray::fromBase64(field.value("bytes").toString().toLatin1()));
+QByteArray jsonBytes(const QJsonObject &field) {
+    if (field.contains("text")) return field.value("text").toString().toUtf8();
+    return QByteArray::fromBase64(field.value("bytes").toString().toLatin1());
 }
 
 bool existsEntry(const QString &path) {
@@ -175,6 +180,7 @@ Workspace::Workspace(QWidget *parent) : QWidget(parent) {
 
     auto *files = pageLayout(pages_, tr("EXPLORER"));
     folder_ = new QLabel;
+    folder_->setObjectName("workspaceName");
     folder_->setTextFormat(Qt::PlainText);
     folder_->setContextMenuPolicy(Qt::CustomContextMenu);
     files->addWidget(folder_);
@@ -211,22 +217,60 @@ Workspace::Workspace(QWidget *parent) : QWidget(parent) {
 
     auto *searchLayout = pageLayout(pages_, tr("PROJECT SEARCH"));
     query_ = new QLineEdit;
+    query_->setObjectName("searchQuery");
     query_->setPlaceholderText(tr("Find text in files…"));
     query_->setClearButtonEnabled(true);
     query_->setAccessibleName(tr("Find text in project"));
     searchLayout->addWidget(query_);
-    auto *submit = new QPushButton(tr("Search"));
-    searchLayout->addWidget(submit);
+    auto *searchOptions = new QHBoxLayout;
+    auto option = [searchOptions](const QString &name, const QString &label, const QString &description) {
+        auto *button = new QToolButton;
+        button->setObjectName(name);
+        button->setText(label);
+        button->setAccessibleName(description);
+        button->setToolTip(description);
+        button->setCheckable(true);
+        searchOptions->addWidget(button);
+        return button;
+    };
+    matchCase_ = option("searchCase", tr("Case"), tr("Match case. Otherwise, uppercase letters make the search case-sensitive."));
+    wholeWord_ = option("searchWholeWord", tr("Word"), tr("Match whole words"));
+    regex_ = option("searchRegex", tr("Regex"), tr("Use a regular expression"));
+    searchOptions->addStretch();
+    searchLayout->addLayout(searchOptions);
     searchState_ = new QLabel;
+    searchState_->setObjectName("searchStatus");
     searchState_->setWordWrap(true);
     searchState_->setTextFormat(Qt::PlainText);
     searchLayout->addWidget(searchState_);
     matches_ = new QListWidget;
+    matches_->setObjectName("searchResults");
+    matches_->setAccessibleName(tr("Project search results"));
     matches_->setUniformItemSizes(true);
-    searchLayout->addWidget(matches_);
-    connect(submit, &QPushButton::clicked, this, [this] { search(); });
+    searchLayout->addWidget(matches_, 1);
+    searchDebounce_ = new QTimer(this);
+    searchDebounce_->setInterval(220);
+    searchDebounce_->setSingleShot(true);
+    auto scheduleSearch = [this] {
+        cancel(searchProcess_);
+        matches_->clear();
+        searchState_->clear();
+        if (query_->text().isEmpty()) searchDebounce_->stop();
+        else searchDebounce_->start();
+    };
+    connect(query_, &QLineEdit::textChanged, this, scheduleSearch);
+    for (auto *button : {matchCase_, wholeWord_, regex_})
+        connect(button, &QToolButton::toggled, this, scheduleSearch);
+    connect(searchDebounce_, &QTimer::timeout, this, [this] { search(); });
     connect(query_, &QLineEdit::returnPressed, this, [this] { search(); });
     connect(matches_, &QListWidget::itemActivated, this, [this](auto *item) { openResult(item); });
+    auto *focusResults = new QShortcut(QKeySequence(Qt::Key_Down), query_);
+    focusResults->setContext(Qt::WidgetShortcut);
+    connect(focusResults, &QShortcut::activated, this, [this] {
+        if (matches_->count() == 0) return;
+        matches_->setCurrentRow(0);
+        matches_->setFocus();
+    });
 
     auto *git = pageLayout(pages_, tr("SOURCE CONTROL"));
     auto *bar = new QHBoxLayout;
@@ -361,6 +405,7 @@ void Workspace::cancel(QProcess *&process) {
 void Workspace::setRoot(QString directory) {
     directory_ = QFileInfo(directory).canonicalFilePath();
     if (directory_.isEmpty()) directory_ = QDir(directory).absolutePath();
+    searchDebounce_->stop();
     cancel(searchProcess_);
     cancel(statusProcess_);
     cancel(diffProcess_);
@@ -527,11 +572,12 @@ void Workspace::trashEntry(const QString &path) {
 void Workspace::openResult(QListWidgetItem *item) {
     if (!item) return;
     const QString path = item->data(PathRole).toString();
-    if (onOpenLine) onOpenLine(path, item->data(LineRole).toInt());
+    if (onOpenLocation) onOpenLocation(path, item->data(LineRole).toInt(), item->data(ColumnRole).toInt());
     else if (onOpen) onOpen(path);
 }
 
 void Workspace::search() {
+    searchDebounce_->stop();
     cancel(searchProcess_);
     matches_->clear();
     searchState_->clear();
@@ -550,13 +596,20 @@ void Workspace::search() {
                 return;
             }
             const auto data = event.value("data").toObject();
-            const auto path = QDir::cleanPath(jsonText(data.value("path").toObject()));
+            const auto path = QDir::cleanPath(QFile::decodeName(jsonBytes(data.value("path").toObject())));
             const int line = data.value("line_number").toInt();
-            const auto snippet = jsonText(data.value("lines").toObject()).trimmed().left(160);
-            auto *item = new QListWidgetItem(QString("%1:%2\n%3").arg(path).arg(line).arg(snippet), matches_);
+            const auto bytes = jsonBytes(data.value("lines").toObject());
+            const auto submatches = data.value("submatches").toArray();
+            const int offset = qBound(0, submatches.at(0).toObject().value("start").toInt(), bytes.size());
+            // Ripgrep reports UTF-8 byte offsets. Qt text cursors use UTF-16 positions.
+            const int column = QString::fromUtf8(bytes.constData(), offset).size() + 1;
+            const int snippetStart = qMax(0, column - 60);
+            const auto snippet = QString::fromUtf8(bytes).mid(snippetStart, 160).trimmed();
+            auto *item = new QListWidgetItem(QString("%1:%2:%3\n%4").arg(path).arg(line).arg(column).arg(snippet), matches_);
             item->setToolTip(path);
             item->setData(PathRole, QDir(directory_).absoluteFilePath(path));
             item->setData(LineRole, line);
+            item->setData(ColumnRole, column);
         }
     };
     connect(p, &QProcess::readyReadStandardOutput, this, drain);
@@ -564,10 +617,14 @@ void Workspace::search() {
             [this, p, drain](int code, QProcess::ExitStatus status) {
         drain();
         if (searchProcess_ != p) return;
-        if (status == QProcess::NormalExit && (code == 0 || code == 1))
-            searchState_->setText(tr("%1 matching lines").arg(matches_->count()));
-        else
-            searchState_->setText(QString::fromLocal8Bit(p->readAllStandardError()).trimmed().left(300));
+        if (status == QProcess::NormalExit && (code == 0 || code == 1)) {
+            const int count = matches_->count();
+            searchState_->setText(count == 1 ? tr("1 matching line") : tr("%1 matching lines").arg(count));
+        }
+        else {
+            const QString error = QString::fromLocal8Bit(p->readAllStandardError()).trimmed().left(400);
+            searchState_->setText(error.isEmpty() ? tr("Project search could not finish.") : error);
+        }
         cancel(searchProcess_);
     });
     connect(p, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -576,8 +633,14 @@ void Workspace::search() {
             cancel(searchProcess_);
         }
     });
-    p->start("rg", {"--no-config", "--json", "--line-number", "--fixed-strings",
-                    "--smart-case", "--max-filesize", "4M", "--", query_->text(), "."});
+    QStringList arguments{"--no-config", "--json", "--line-number", "--no-require-git", "--hidden", "--glob", "!.git",
+                          "--max-filesize", "4M",
+                          "--max-count", QString::number(MaxMatches + 1)};
+    arguments << (matchCase_->isChecked() ? "--case-sensitive" : "--smart-case");
+    if (!regex_->isChecked()) arguments << "--fixed-strings";
+    if (wholeWord_->isChecked()) arguments << "--word-regexp";
+    arguments << "--" << query_->text() << ".";
+    p->start("rg", arguments);
 }
 
 void Workspace::runGit(QProcess *&slot, const QString &cwd, QStringList arguments, int byteLimit,

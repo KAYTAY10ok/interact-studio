@@ -2,7 +2,7 @@
 
 Ouvrez **Preferences** dans la palette de commandes. L’onglet **Appearance** règle la police, sa taille, la couleur d’accent et le thème. Dans **Saving**, activez ou désactivez l’enregistrement automatique des fichiers nommés et réglez le délai après la dernière frappe. Le délai initial est de 1 500 ms. Cliquez sur **Save** pour appliquer vos réglages.
 
-Dans **Keyboard**, choisissez un profil, puis cliquez dans la cellule de la commande et tapez votre raccourci. Les raccourcis peuvent comporter plusieurs frappes. Le profil **Emacs** propose notamment `Ctrl+X` puis `Ctrl+F` pour ouvrir un fichier, `Ctrl+X` puis `Ctrl+S` pour enregistrer, `Ctrl+S` pour rechercher et `Alt+X` pour la palette. **Reset profile** restaure les raccourcis du profil sélectionné. Les personnalisations de chaque profil sont conservées séparément.
+Dans **Keyboard**, choisissez un profil, puis cliquez dans la cellule de la commande et tapez votre raccourci. Les raccourcis peuvent comporter plusieurs frappes. Le profil **Emacs** propose notamment `Ctrl+X` puis `Ctrl+F` pour ouvrir un fichier, `Ctrl+X` puis `Ctrl+S` pour enregistrer, `Ctrl+S` pour rechercher, `Ctrl+R` pour revenir au résultat précédent et `Alt+X` pour la palette. Sur macOS, ces raccourcis Emacs utilisent la touche Contrôle, et `Alt` correspond à Option. Le profil Studio suit les raccourcis macOS avec Commande. **Reset profile** restaure le profil sélectionné.
 
 ## Modifier les préférences en JSON
 
@@ -13,12 +13,12 @@ L’onglet **Settings file** indique le chemin exact et ouvre `settings.json`. S
   "version": 1,
   "editor": {
     "fontFamily": "",
-    "fontSize": 12,
+    "fontSize": 11,
     "autosave": true,
     "autosaveDelayMs": 1500
   },
   "appearance": {
-    "accent": "#e0ae69",
+    "accent": "#a982ff",
     "theme": ""
   },
   "keyboard": {
@@ -33,7 +33,7 @@ L’onglet **Settings file** indique le chemin exact et ouvre `settings.json`. S
 }
 ```
 
-Une famille de police vide sélectionne la police monospace par défaut. Les tailles vont de 7 à 48 points, et le délai d’enregistrement de 200 à 30 000 ms. Pour un thème installé par le catalogue, utilisez son identifiant de fichier sans `.qss`. Une chaîne vide sélectionne Studio Dark. Pour désactiver un raccourci, définissez-le à `""`. Une préférence omise reprend sa valeur par défaut.
+Une famille de police vide sélectionne la police monospace par défaut. Studio choisit Menlo sur macOS et Consolas sur Windows si elles sont disponibles, comme VS Code. Les tailles vont de 7 à 48 points, et le délai d’enregistrement de 200 à 30 000 ms. Pour un thème installé par le catalogue, utilisez son identifiant de fichier sans `.qss`. Une chaîne vide sélectionne Studio Dark, avec un accent violet et des repères bleus, rouges et verts. Pour désactiver un raccourci, définissez-le à `""`. Une préférence omise reprend sa valeur par défaut.
 
 Enregistrez les modifications puis lancez **Reload settings from disk** dans la palette. Si le fichier est invalide, Studio conserve les derniers réglages valides de la session. Le panneau affiche la cause et protège le fichier jusqu’à sa correction.
 

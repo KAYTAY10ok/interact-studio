@@ -41,7 +41,7 @@
 
 namespace {
 const QStringList profiles = {"Studio", "Emacs"};
-const QColor defaultAccent("#e0ae69");
+const QColor defaultAccent(defaultStudioAccent);
 constexpr int minDelay = 200;
 constexpr int maxDelay = 30000;
 constexpr int defaultDelay = 1500;
@@ -90,7 +90,7 @@ QString validate(const QJsonObject &settings, bool project) {
     const auto visual = appearance.toObject();
     const auto accent = visual.value("accent");
     if (!accent.isUndefined() && (!stringField(accent, 40) || !QColor(accent.toString()).isValid()))
-        return "Set appearance.accent to a color such as #e0ae69.";
+        return "Set appearance.accent to a color such as #a982ff.";
     if (project) return {};
 
     const auto overrides = settings.value("workspaceOverrides");
@@ -258,11 +258,18 @@ QKeySequence profileDefault(const QString &id, const QString &profile, QKeySeque
     static const QMap<QString, QString> emacs = {
         {"file.open", "Ctrl+X, Ctrl+F"}, {"file.save", "Ctrl+X, Ctrl+S"},
         {"file.close", "Ctrl+X, K"}, {"app.quit", "Ctrl+X, Ctrl+C"},
-        {"edit.find", "Ctrl+S"}, {"edit.goto", "Alt+G, G"}, {"app.palette", "Alt+X"},
+        {"edit.find", "Ctrl+S"}, {"edit.findPrevious", "Ctrl+R"},
+        {"edit.goto", "Alt+G, G"}, {"app.palette", "Alt+X"},
         {"edit.cut", "Ctrl+W"}, {"edit.copy", "Alt+W"}, {"edit.paste", "Ctrl+Y"}
     };
-    if (profile == "Emacs" && emacs.contains(id))
-        return QKeySequence::fromString(emacs.value(id), QKeySequence::PortableText);
+    if (profile == "Emacs" && emacs.contains(id)) {
+        auto sequence = emacs.value(id);
+#ifdef Q_OS_MACOS
+        // Qt's portable Ctrl names Command on macOS; Emacs chords use physical Control.
+        sequence.replace("Ctrl+", "Meta+");
+#endif
+        return QKeySequence::fromString(sequence, QKeySequence::PortableText);
+    }
     return fallback;
 }
 }

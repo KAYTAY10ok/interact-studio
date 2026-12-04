@@ -10,6 +10,8 @@
 
 #include <functional>
 
+inline constexpr char defaultStudioAccent[] = "#a982ff";
+
 class QAction;
 class QWidget;
 

@@ -17,6 +17,8 @@ class QProcess;
 class QPushButton;
 class QComboBox;
 class QStackedWidget;
+class QTimer;
+class QToolButton;
 class QTreeView;
 
 class Workspace : public QWidget {
@@ -30,7 +32,7 @@ public:
     void showSearch();
     void showGit();
     std::function<void(QString)> onOpen;
-    std::function<void(QString, int)> onOpenLine;
+    std::function<void(QString, int, int)> onOpenLocation;
     std::function<void(QString)> onLive;
     std::function<bool(QString)> beforeChange;
     std::function<void(QString, QString)> onRenamed;
@@ -79,6 +81,8 @@ private:
     QTreeView *tree_;
     QLabel *folder_, *searchState_, *gitState_, *gitFeedback_, *gitBranch_;
     QLineEdit *query_;
+    QTimer *searchDebounce_;
+    QToolButton *matchCase_, *wholeWord_, *regex_;
     QListWidget *matches_, *changes_;
     QPlainTextEdit *diff_;
     QComboBox *diffSide_;

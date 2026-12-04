@@ -4,11 +4,25 @@ Studio détecte le langage d’après le nom du fichier. La barre d’état indi
 
 Les modes couvrent notamment C/C++, Rust, Python, JavaScript et TypeScript avec JSX/TSX, HTML, Vue, Svelte, CSS, JSON, YAML, TOML, Markdown, Lua, PHP, Java, Kotlin, C#, Go, Ruby, Swift, Shell, PowerShell, SQL, XML, Dockerfile et Makefile.
 
+## Rechercher dans le projet
+
+Ouvrez la recherche de fichiers avec `⌘P` sur macOS ou `Ctrl+P` sous Windows et Linux. Saisissez une partie du nom ou du chemin relatif. Ajoutez une ligne et, si besoin, une colonne, comme dans `src/main.cpp:24:8`. Validez avec `Entrée`.
+
+Dans **Project Search**, les résultats se mettent à jour à la saisie. Les boutons **Case**, **Word** et **Regex** activent le respect de la casse, la correspondance par mot entier et les expressions régulières. Appuyez sur la flèche vers le bas pour passer aux résultats, puis sur `Entrée` pour ouvrir la position affichée.
+
 ## Suggestions et indentation
 
 Commencez à taper un mot dans l’éditeur ou appuyez sur `Ctrl+Espace` pour demander des suggestions. Choisissez avec les flèches, puis validez avec `Tab` ou `Entrée`. `Échap` ferme la liste. Les suggestions locales utilisent les mots du document, les mots-clés du langage et les extraits intégrés.
 
 `Entrée` reprend l’indentation de la ligne. Studio l’adapte au contexte reconnu, par exemple après une accolade ouvrante ou un deux-points Python. La complétion et l’indentation fonctionnent aussi dans la vue scindée.
+
+## Recherche, remplacement et édition par ligne
+
+Ouvrez **Edit → Find in file** avec `⌘F` sur macOS ou `Ctrl+F` sous Windows et Linux. La barre affiche les correspondances dans le document actif. Utilisez `Entrée` et `Maj+Entrée` pour parcourir les résultats, ou `Échap` pour revenir au texte. Les options permettent de respecter la casse, de chercher des mots entiers ou d’utiliser une expression régulière.
+
+**Edit → Replace in file** remplace la correspondance sélectionnée ou toutes les correspondances du document. En mode expression régulière, utilisez `$1`, `$2` et les numéros suivants pour reprendre les groupes capturés. **Replace all** s’annule en une seule action.
+
+Le menu **Edit** propose aussi la duplication, la suppression et l’ajout ou le retrait de commentaires sur les lignes sélectionnées. Utilisez `Tab` et `Maj+Tab` pour modifier l’indentation de plusieurs lignes. Ces commandes suivent le volet qui a le focus lorsque l’éditeur est scindé.
 
 ## Suggestions sémantiques et diagnostics
 

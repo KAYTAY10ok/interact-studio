@@ -231,8 +231,8 @@ private:
         if (to <= from) return;
         // Separate palettes keep comments and syntax accents legible in light and dark themes.
         static const QColor dark[] = {
-            QColor("#85938d"), QColor("#b1cb91"), QColor("#e4b878"), QColor("#ce9fce"),
-            QColor("#88c9cb"), QColor("#9eb8e3"), QColor("#abb5c5")
+            QColor("#9195b4"), QColor("#a6ec9c"), QColor("#ff9caa"), QColor("#c7a4ff"),
+            QColor("#73def4"), QColor("#8ab6ff"), QColor("#bcc5df")
         };
         static const QColor pale[] = {
             QColor("#506555"), QColor("#397248"), QColor("#965020"), QColor("#824876"),
@@ -446,6 +446,12 @@ QStringList languageCompletions(const QString &path)
 {
     const auto *language = languageFor(path);
     return language ? language->keywords : QStringList{};
+}
+
+QString languageLineComment(const QString &path)
+{
+    const auto *language = languageFor(path);
+    return language ? language->lineComments.value(0) : QString{};
 }
 
 QSyntaxHighlighter *createLanguageHighlighter(QPlainTextEdit *editor, const QString &path)

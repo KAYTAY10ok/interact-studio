@@ -27,8 +27,14 @@ public:
     QString currentPath() const;
     QStringList openPaths() const;
     QPlainTextEdit *currentText() const;
+    QPlainTextEdit *activeText() const;
     QPlainTextEdit *createSplitView(QWidget *parent = nullptr);
     void findText();
+    void replaceText();
+    void nextMatch(bool backwards = false);
+    void duplicateLine();
+    void deleteLine();
+    void toggleLineComment();
     void completeWord();
     void goToLine();
     void setEditorFont(const QFont &font);

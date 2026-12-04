@@ -68,7 +68,9 @@ Terminal::Terminal(QWidget *parent)
     menu->addAction(tr("SSH / virtual machine…"), this, &Terminal::launchSsh);
     menu->addAction(tr("Docker…"), this, &Terminal::launchDocker);
     menu->addAction(tr("GitHub repository"), this, &Terminal::launchGitHub);
+#ifndef Q_OS_MACOS
     menu->addAction(tr("WSL"), this, &Terminal::launchWsl);
+#endif
     newTab->setMenu(menu);
     tabs->setCornerWidget(newTab, Qt::TopRightCorner);
     stack->addWidget(tabs);
@@ -157,8 +159,13 @@ void Terminal::launchCommand(QString program, QStringList args)
 void Terminal::launchShell()
 {
     QString shell = qEnvironmentVariable("SHELL");
+#ifdef Q_OS_MACOS
+    if (QStandardPaths::findExecutable(shell).isEmpty()) shell = "/bin/zsh";
+    openSession(QFileInfo(shell).fileName(), shell, {"-l"});
+#else
     if (QStandardPaths::findExecutable(shell).isEmpty()) shell = "/bin/sh";
     openSession(QFileInfo(shell).fileName(), shell, {});
+#endif
 }
 
 void Terminal::launchGitHub()
@@ -168,11 +175,15 @@ void Terminal::launchGitHub()
 
 void Terminal::launchWsl()
 {
+#ifdef Q_OS_MACOS
+    showMessage("WSL", tr("Use SSH to connect to a WSL environment running on a Windows machine."));
+#else
     if (QStandardPaths::findExecutable("wsl.exe").isEmpty()) {
         showMessage("WSL", tr("WSL needs wsl.exe on PATH. Run Studio inside WSL with Windows interop enabled, or connect to the machine over SSH."));
         return;
     }
     openSession("WSL", "wsl.exe", {});
+#endif
 }
 
 void Terminal::launchDocker()

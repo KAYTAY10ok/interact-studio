@@ -144,6 +144,10 @@ int main(int argc, char **argv)
         loadLayout->trigger();
         if (!dock->isHidden())
             return fail("Named layout did not restore the hidden dock");
+        auto cursor = text->textCursor();
+        cursor.setPosition(3);
+        text->setTextCursor(cursor);
+        text->setFocus();
         if (!window.close())
             return fail("Closing the customized workspace failed");
     }
@@ -164,6 +168,8 @@ int main(int argc, char **argv)
             return fail("Workspace did not restore the valid tab and skip the binary tab");
         if (reopened.editor()->currentText()->toPlainText() != QString::fromUtf8(initial + addition).replace("\r\n", "\n"))
             return fail("Reopened text differs from saved text");
+        if (reopened.editor()->currentText()->textCursor().position() != 3)
+            return fail("Workspace did not restore the active cursor position");
         auto *second = reopened.findChild<QPlainTextEdit*>("splitEditor");
         if (!second || second->document() != reopened.editor()->currentText()->document())
             return fail("Workspace did not restore the split editor");

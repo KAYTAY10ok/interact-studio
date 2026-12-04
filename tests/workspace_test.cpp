@@ -24,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeView>
 #include <cstdio>
 #include <stdexcept>
@@ -204,10 +205,10 @@ void run() {
         return false;
     }, "Search did not find text");
     QString hit;
-    int line = -1;
-    workspace.onOpenLine = [&](QString path, int n) { hit = path; line = n; };
+    int line = -1, column = -1;
+    workspace.onOpenLocation = [&](QString path, int row, int col) { hit = path; line = row; column = col; };
     matches->itemActivated(matches->item(0));
-    require(hit == source && line == 2, "Search navigated to the wrong file or line");
+    require(hit == source && line == 2 && column == 1, "Search navigated to the wrong file or position");
 
     workspace.showGit();
     auto *diff = workspace.findChild<QPlainTextEdit *>();
@@ -216,7 +217,11 @@ void run() {
     waitUntil([&] { return diff->toPlainText().contains("+index"); }, "Missing staged diff");
 
     QString opened;
-    quickOpenFile(&workspace, project.path(), [&](QString path) { opened = path; });
+    quickOpenFile(&workspace, project.path(), [&](QString path, int row, int col) {
+        opened = path;
+        line = row;
+        column = col;
+    });
     auto *picker = workspace.findChild<QDialog *>();
     require(picker, "Could not open file picker");
     auto *results = picker->findChild<QListWidget *>();
@@ -229,9 +234,13 @@ void run() {
     waitUntil([&] {
         return results->count() == 1 && results->item(0)->text() == "src/thing.txt";
     }, "Quick open did not respect Git exclusions");
+    field->setText("thng:2:4");
+    waitUntil([&] {
+        return results->count() == 1 && results->item(0)->text() == "src/thing.txt";
+    }, "Quick open did not find a file with a location suffix");
     QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
     QApplication::sendEvent(field, &enter);
-    require(opened == source, "Quick open failed to open the keyboard selection");
+    require(opened == source && line == 2 && column == 4, "Quick open failed to navigate to the keyboard selection");
 
     auto *stage = workspace.findChild<QPushButton *>("gitStage");
     auto *unstage = workspace.findChild<QPushButton *>("gitUnstage");
@@ -309,6 +318,59 @@ void run() {
         return false;
     }, "Missing non-repository status");
 }
+
+void testSearchOptions() {
+    QTemporaryDir fixture;
+    require(fixture.isValid(), "Cannot create search fixture");
+    const auto path = fixture.filePath(".sample.txt");
+    writeFile(path, u8"Été 🌈 Alpha alpha\nAlphabet\n");
+    writeFile(fixture.filePath(".gitignore"), "ignored.txt\n");
+    writeFile(fixture.filePath("ignored.txt"), "alpha\n");
+    Workspace workspace;
+    workspace.setRoot(fixture.path());
+    workspace.showSearch();
+    auto *query = workspace.findChild<QLineEdit *>("searchQuery");
+    auto *status = workspace.findChild<QLabel *>("searchStatus");
+    auto *results = workspace.findChild<QListWidget *>("searchResults");
+    auto *matchCase = workspace.findChild<QToolButton *>("searchCase");
+    auto *wholeWord = workspace.findChild<QToolButton *>("searchWholeWord");
+    auto *regex = workspace.findChild<QToolButton *>("searchRegex");
+    require(query && status && results && matchCase && wholeWord && regex, "Missing project search controls");
+
+    query->setText("alpha");
+    waitUntil([&] { return results->count() == 2; }, "Debounced search did not list both matching lines");
+    matchCase->setChecked(true);
+    waitUntil([&] { return status->text() == "1 matching line"; }, "Case-sensitive search matched uppercase text");
+    require(results->count() == 1 && results->item(0)->text().startsWith(".sample.txt:1:14"),
+            "Search did not convert UTF-8 byte offsets to editor columns");
+    QString opened;
+    int line = 0, column = 0;
+    workspace.onOpenLocation = [&](QString match, int row, int col) {
+        opened = match;
+        line = row;
+        column = col;
+    };
+    results->itemActivated(results->item(0));
+    require(opened == path && line == 1 && column == 14, "Search activation did not use the displayed column");
+
+    matchCase->setChecked(false);
+    wholeWord->setChecked(true);
+    waitUntil([&] { return status->text() == "1 matching line"; }, "Whole-word search matched a partial word");
+    require(results->count() == 1 && results->item(0)->text().startsWith(".sample.txt:1:8"),
+            "Whole-word search did not select the first matching word");
+
+    wholeWord->setChecked(false);
+    regex->setChecked(true);
+    query->setText("^Alpha[a-z]+$");
+    waitUntil([&] { return status->text() == "1 matching line"; }, "Regular expression search did not match");
+    require(results->count() == 1 && results->item(0)->text().startsWith(".sample.txt:2:1"),
+            "Regular expression search returned the wrong line");
+    query->setText("[");
+    waitUntil([&] { return status->text().contains("regex parse error"); },
+              "Invalid regular expression did not produce a search error");
+    query->clear();
+    require(results->count() == 0 && status->text().isEmpty(), "Clearing search did not clear the results");
+}
 }
 
 int main(int argc, char **argv) {
@@ -317,6 +379,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     try {
         run();
+        testSearchOptions();
         testExplorer();
         puts("PASS workspace: file tree context actions, search navigation, quick open, Git diffs, literal staging, unstaging and commit");
     } catch (const std::exception &e) {

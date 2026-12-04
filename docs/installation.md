@@ -2,6 +2,14 @@
 
 Téléchargez les fichiers correspondant à votre système depuis les [releases GitHub](https://github.com/KAYTAY10ok/interact-studio/releases). Chaque release contient un fichier `SHA256SUMS.txt` pour contrôler les téléchargements.
 
+## macOS 15, Apple Silicon ou Intel
+
+Le ZIP macOS utilise le suffixe `macos-arm64.zip` pour les puces Apple et `macos-x86_64.zip` pour les processeurs Intel. Dans le menu , **À propos de ce Mac** affiche la puce ou le processeur. La version 0.2.0 publiée précède les paquets macOS. [Compiler et empaqueter depuis les sources](developpement.md#macos-15)
+
+Extrayez le ZIP, déplacez `Interact Studio.app` vers **Applications**, puis ouvrez-le dans le Finder. Pour vérifier une archive fournie avec une version, comparez `shasum -a 256 <fichier.zip>` à `SHA256SUMS.txt`. Le paquet de développement utilise une signature locale. macOS peut demander une autorisation dans **Réglages Système → Confidentialité et sécurité** après un premier essai d’ouverture.
+
+Le paquet inclut le terminal et `ripgrep`. Git, les compilateurs et les serveurs de langage utilisent les outils installés sur le Mac. `⌘P` ouvre un fichier du projet et `⌘⇧P` affiche la palette de commandes. Les fichiers de code et de texte peuvent également être ouverts depuis le Finder.
+
 ## Windows 10 ou 11, x64
 
 Choisissez `InteractStudio-v0.2.0-windows-x86_64-setup.exe` pour installer Studio dans votre compte. Le ZIP portable contient également `InteractStudio.exe`. Extrayez tout le ZIP et lancez l’exécutable depuis le dossier extrait, avec ses DLL et le dossier `platforms`.

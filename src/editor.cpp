@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QAbstractItemView>
+#include <QCheckBox>
 #include <QCompleter>
 #include <QDateTime>
 #include <QDialog>
@@ -172,6 +173,13 @@ bool underPath(const QString &candidate, const QString &path) {
         candidate.startsWith(path.endsWith('/') ? path : path + '/', sensitivity);
 }
 
+QPair<QTextBlock, QTextBlock> selectedBlocks(const QTextCursor &cursor) {
+    auto *document = cursor.document();
+    const auto first = document->findBlock(cursor.selectionStart());
+    const auto last = document->findBlock(cursor.hasSelection() ? cursor.selectionEnd() - 1 : cursor.position());
+    return {first, last};
+}
+
 class TextView;
 class Gutter final : public QWidget {
 public:
@@ -193,6 +201,11 @@ public:
     void diagnostics(int revision, QList<SemanticDiagnostic> items) {
         diagnosticRevision = revision;
         diagnosticItems = std::move(items);
+        markLine();
+    }
+    void highlightMatches(QList<QTextCursor> matches) {
+        searchMatches = std::move(matches);
+        searchRevision = document()->revision();
         markLine();
     }
     explicit TextView(QWidget *parent) : QPlainTextEdit(parent), gutter(new Gutter(this)) {
@@ -383,6 +396,8 @@ private:
     quint64 suggestionTicket = 0;
     int diagnosticRevision = -1;
     QList<SemanticDiagnostic> diagnosticItems;
+    int searchRevision = -1;
+    QList<QTextCursor> searchMatches;
     int suggestionPosition = -1;
     int suggestionRevision = -1;
     QPointer<QTextDocument> suggestionDocument;
@@ -395,10 +410,16 @@ private:
         tint.setAlpha(12);
         sel.format.setBackground(tint);
         sel.format.setProperty(QTextFormat::FullWidthSelection, true);
-        if (diagnosticItems.isEmpty() || diagnosticRevision != document()->revision()) {
-            setExtraSelections({sel});
-        } else {
-            QList<QTextEdit::ExtraSelection> selections{sel};
+        QList<QTextEdit::ExtraSelection> selections{sel};
+        if (!searchMatches.isEmpty() && searchMatches.first().document() == document() &&
+            searchRevision == document()->revision()) {
+            QColor matchColor = palette().highlight().color();
+            matchColor.setAlpha(85);
+            QTextCharFormat format;
+            format.setBackground(matchColor);
+            for (const auto &match : searchMatches) selections << QTextEdit::ExtraSelection{match, format};
+        }
+        if (diagnosticRevision == document()->revision()) {
             for (const auto &item : diagnosticItems) {
                 const auto start = document()->findBlockByNumber(item.startLine);
                 const auto end = document()->findBlockByNumber(item.endLine);
@@ -417,8 +438,8 @@ private:
                 diagnostic.format.setToolTip(item.message);
                 selections << diagnostic;
             }
-            setExtraSelections(selections);
         }
+        setExtraSelections(selections);
         gutter->update();
     }
     void resizeEvent(QResizeEvent *e) override {
@@ -539,6 +560,33 @@ private:
         setTextCursor(cursor);
     }
 
+    void adjustBlockIndent(bool outdent) {
+        const auto selection = textCursor();
+        const auto blocks = selectedBlocks(selection);
+        const auto language = languageName();
+        const auto initialIndent = leadingIndent(blocks.first.text());
+        const int tabWidth = preferredWidth(language);
+        const QString step = language == "makefile" || initialIndent.startsWith('\t')
+            ? QString("\t") : QString(tabWidth, ' ');
+        QTextCursor change(document());
+        change.beginEditBlock();
+        for (auto block = blocks.first; block.isValid(); block = block.next()) {
+            const QString indentation = leadingIndent(block.text());
+            change.setPosition(block.position());
+            if (!outdent) change.insertText(indentation.startsWith('\t') ? QString("\t") : step);
+            else if (!indentation.isEmpty()) {
+                const int firstTab = indentation.indexOf('\t');
+                const int spaces = firstTab < 0 ? indentation.size() : firstTab;
+                const int width = spaces == 0 ? 1 : qMin(tabWidth, spaces);
+                change.setPosition(block.position() + width, QTextCursor::KeepAnchor);
+                change.removeSelectedText();
+            }
+            if (block == blocks.second) break;
+        }
+        change.endEditBlock();
+        setTextCursor(selection);
+    }
+
     void keyPressEvent(QKeyEvent *e) override {
         const int key = e->key();
         const bool simple = !(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
@@ -560,8 +608,10 @@ private:
             e->accept();
             return;
         }
-        if (key == Qt::Key_Tab && simple && !textCursor().hasSelection() && !isReadOnly()) {
-            insertIndent();
+        if ((key == Qt::Key_Tab || key == Qt::Key_Backtab) && simple && !isReadOnly()) {
+            const bool outdent = key == Qt::Key_Backtab || (e->modifiers() & Qt::ShiftModifier);
+            if (outdent || textCursor().hasSelection()) adjustBlockIndent(outdent);
+            else insertIndent();
             e->accept();
             return;
         }
@@ -588,48 +638,113 @@ public:
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(0);
         search = new QWidget(this);
-        auto *row = new QHBoxLayout(search);
-        row->setContentsMargins(8, 4, 8, 4);
+        search->setObjectName("editorFind");
+        auto *searchLayout = new QVBoxLayout(search);
+        searchLayout->setContentsMargins(8, 5, 8, 5);
+        searchLayout->setSpacing(4);
+        auto *row = new QHBoxLayout;
+        searchLayout->addLayout(row);
         query = new QLineEdit(search);
+        query->setObjectName("editorFindQuery");
+        query->setAccessibleName(tr("Find in document"));
         query->setPlaceholderText(tr("Find in document"));
-        row->addWidget(query);
-        auto button = [&](QString label, const std::function<void()> &action) {
-            auto *b = new QToolButton(search);
-            b->setText(label);
-            row->addWidget(b);
-            connect(b, &QToolButton::clicked, this, action);
+        row->addWidget(query, 1);
+        auto button = [this](QHBoxLayout *target, QString label, QString tooltip, const std::function<void()> &action) {
+            auto *control = new QToolButton(search);
+            control->setText(label);
+            control->setToolTip(tooltip);
+            control->setAccessibleName(tooltip);
+            target->addWidget(control);
+            connect(control, &QToolButton::clicked, this, action);
         };
-        button(tr("Previous"), [this]{ find(true); });
-        button(tr("Next"), [this]{ find(false); });
-        button(tr("Close"), [this]{ hideFind(); });
+        auto option = [this, row](QString label, QString description) {
+            auto *check = new QCheckBox(label, search);
+            check->setToolTip(description);
+            check->setAccessibleName(description);
+            row->addWidget(check);
+            connect(check, &QCheckBox::toggled, this, [this]{ changePattern(); });
+            return check;
+        };
+        matchCase = option(QStringLiteral("Aa"), tr("Match case"));
+        wholeWord = option(tr("Word"), tr("Match whole word"));
+        useRegex = option(QStringLiteral(".*"), tr("Use regular expression"));
+        status = new QLabel(search);
+        status->setObjectName("editorFindStatus");
+        row->addWidget(status);
+        button(row, QStringLiteral("↑"), tr("Previous match"), [this]{ find(true); });
+        button(row, QStringLiteral("↓"), tr("Next match"), [this]{ find(false); });
+        button(row, QStringLiteral("×"), tr("Close find"), [this]{ hideFind(); });
+
+        replaceRow = new QWidget(search);
+        auto *replaceLayout = new QHBoxLayout(replaceRow);
+        replaceLayout->setContentsMargins(0, 0, 0, 0);
+        searchLayout->addWidget(replaceRow);
+        replacement = new QLineEdit(replaceRow);
+        replacement->setObjectName("editorReplaceQuery");
+        replacement->setAccessibleName(tr("Replacement text"));
+        replacement->setPlaceholderText(tr("Replace with"));
+        replaceLayout->addWidget(replacement, 1);
+        button(replaceLayout, tr("Replace"), tr("Replace current match"), [this]{ replaceOne(); });
+        button(replaceLayout, tr("Replace all"), tr("Replace all matches"), [this]{ replaceAll(); });
         search->hide();
         layout->addWidget(search);
         view = new TextView(this);
         layout->addWidget(view);
         setFocusProxy(view);
         view->setLanguagePath({});
+        connect(query, &QLineEdit::textChanged, this, [this]{ changePattern(); });
         connect(query, &QLineEdit::returnPressed, this, [this]{ find(false); });
+        connect(replacement, &QLineEdit::returnPressed, this, [this]{ replaceOne(); });
+        for (const auto sequence : {Qt::SHIFT | Qt::Key_Return, Qt::SHIFT | Qt::Key_Enter}) {
+            auto *previous = new QShortcut(QKeySequence(sequence), query);
+            previous->setContext(Qt::WidgetShortcut);
+            connect(previous, &QShortcut::activated, this, [this]{ find(true); });
+        }
         auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), search);
         escape->setContext(Qt::WidgetWithChildrenShortcut);
         connect(escape, &QShortcut::activated, this, [this]{ hideFind(); });
+        updateHighlights.setInterval(120);
+        updateHighlights.setSingleShot(true);
+        connect(&updateHighlights, &QTimer::timeout, this, [this]{ previewSearch(); });
+        connect(view, &QPlainTextEdit::textChanged, this, [this]{
+            if (!search->isHidden()) updateHighlights.start();
+        });
     }
 
-    void hideFind() { search->hide(); view->setFocus(); }
-    void find(bool backwards) {
-        if (query->text().isEmpty()) return;
-        auto flags = backwards ? QTextDocument::FindBackward : QTextDocument::FindFlags{};
-        const auto old = view->textCursor();
-        auto cursor = view->document()->find(query->text(), old, flags);
-        if (cursor.isNull()) {
-            QTextCursor edge(view->document());
-            edge.movePosition(backwards ? QTextCursor::End : QTextCursor::Start);
-            cursor = view->document()->find(query->text(), edge, flags);
+    TextView *target() const {
+        return findView && findView->document() == view->document() ? findView.data() : view;
+    }
+    bool findOwnsFocus() const {
+        const auto *focused = QApplication::focusWidget();
+        return focused && search->isAncestorOf(focused);
+    }
+    void setFindView(TextView *editor) {
+        if (findView == editor) return;
+        if (target() != view) target()->highlightMatches({});
+        findView = editor;
+        if (!search->isHidden()) updateHighlights.start();
+    }
+    void showFind(TextView *editor, bool replaceMode) {
+        setFindView(editor);
+        const auto selection = editor->textCursor();
+        searchOrigin = selection.selectionStart();
+        const QString selected = selection.selectedText();
+        const bool seed = !useRegex->isChecked() && !selected.isEmpty() &&
+            !selected.contains(QChar::ParagraphSeparator) && (search->isHidden() || selection != lastMatch);
+        search->show();
+        replaceRow->setVisible(replaceMode);
+        if (seed && query->text() != selected) query->setText(selected);
+        else changePattern();
+        query->setFocus();
+        query->selectAll();
+    }
+    void navigateMatch(TextView *editor, bool backwards) {
+        if (query->text().isEmpty()) {
+            showFind(editor, false);
+            return;
         }
-        if (!cursor.isNull()) view->setTextCursor(cursor);
-        query->setPlaceholderText(tr("Find in document"));
-        QPalette colors = view->palette();
-        if (cursor.isNull()) colors.setColor(QPalette::Text, QColor("#d36f66"));
-        query->setPalette(colors);
+        setFindView(editor);
+        find(backwards);
     }
     QString text() const {
         QString result;
@@ -642,8 +757,6 @@ public:
     }
 
     TextView *view;
-    QWidget *search;
-    QLineEdit *query;
     QString path, untitled, journal;
     qint64 lastEdit = 0, dirtySince = 0;
     int journalRevision = -1, autosaveRevision = -1;
@@ -652,6 +765,244 @@ public:
     QString newline = "\n";
     bool bom = false;
     bool mixed = false;
+
+private:
+    QWidget *search, *replaceRow;
+    QLineEdit *query, *replacement;
+    QCheckBox *matchCase, *wholeWord, *useRegex;
+    QLabel *status;
+    QTimer updateHighlights;
+    QPointer<TextView> findView;
+    QRegularExpression pattern;
+    QTextCursor lastMatch;
+    int searchOrigin = 0;
+    bool seekMatch = false;
+    static constexpr int previewLineLimit = 32 * 1024;
+
+    bool canFind() const { return !query->text().isEmpty() && pattern.isValid(); }
+
+    void hideFind() {
+        search->hide();
+        updateHighlights.stop();
+        seekMatch = false;
+        view->highlightMatches({});
+        if (target() != view) target()->highlightMatches({});
+        target()->setFocus();
+    }
+
+    QTextCursor matchFrom(int position, bool backwards, const QElapsedTimer *previewTime = nullptr) const {
+        const auto *document = view->document();
+        auto block = document->findBlock(position);
+        int offset = position - block.position();
+        while (block.isValid()) {
+            if (previewTime && (block.length() > previewLineLimit || previewTime->elapsed() >= 15)) break;
+            const QString line = block.text();
+            QRegularExpressionMatch hit;
+            if (backwards) {
+                auto matches = pattern.globalMatch(line);
+                while (matches.hasNext()) {
+                    auto next = matches.next();
+                    if (next.capturedEnd() > offset) break;
+                    hit = std::move(next);
+                }
+            } else {
+                hit = pattern.match(line, offset);
+            }
+            if (hit.hasMatch()) {
+                QTextCursor match(block);
+                match.setPosition(block.position() + hit.capturedStart());
+                match.setPosition(block.position() + hit.capturedEnd(), QTextCursor::KeepAnchor);
+                return match;
+            }
+            block = backwards ? block.previous() : block.next();
+            offset = backwards ? block.length() - 1 : 0;
+        }
+        return {};
+    }
+
+    void setMatch(const QTextCursor &match) {
+        lastMatch = match;
+        if (!match.isNull()) {
+            target()->setTextCursor(match);
+            target()->ensureCursorVisible();
+        }
+    }
+
+    void changePattern() {
+        QString source = useRegex->isChecked() ? query->text() : QRegularExpression::escape(query->text());
+        if (wholeWord->isChecked()) {
+            source = QStringLiteral("(?<![\\p{L}\\p{N}\\p{M}_])(?:%1)(?![\\p{L}\\p{N}\\p{M}_])").arg(source);
+        }
+        QRegularExpression::PatternOptions options = QRegularExpression::UseUnicodePropertiesOption;
+        if (!matchCase->isChecked()) options |= QRegularExpression::CaseInsensitiveOption;
+        pattern = QRegularExpression(source, options);
+        status->setText(pattern.isValid() ? QString() : tr("Invalid expression"));
+        status->setToolTip(pattern.isValid() ? QString() : pattern.errorString());
+        lastMatch = {};
+        seekMatch = canFind();
+        updateHighlights.start();
+    }
+
+    void find(bool backwards) {
+        if (!canFind()) return;
+        auto cursor = target()->textCursor();
+        const int edge = backwards ? view->document()->characterCount() - 1 : 0;
+        int position = backwards ? cursor.selectionStart() : cursor.selectionEnd();
+        if (seekMatch) {
+            seekMatch = false;
+            position = qMin(searchOrigin, view->document()->characterCount() - 1);
+        } else if (!cursor.hasSelection() && !lastMatch.hasSelection() && cursor == lastMatch) {
+            if (cursor.movePosition(backwards ? QTextCursor::PreviousCharacter : QTextCursor::NextCharacter))
+                position = cursor.position();
+            else position = edge;
+        }
+        auto found = matchFrom(position, backwards);
+        if (found.isNull() && position != edge) found = matchFrom(edge, backwards);
+        setMatch(found);
+    }
+
+    void previewSearch() {
+        if (seekMatch) {
+            seekMatch = false;
+            const int limit = view->document()->characterCount() - 1;
+            QElapsedTimer time;
+            time.start();
+            auto first = matchFrom(qMin(searchOrigin, limit), false, &time);
+            if (first.isNull() && searchOrigin > 0) first = matchFrom(0, false, &time);
+            setMatch(first);
+        }
+        highlight();
+    }
+
+    void highlight() {
+        if (search->isHidden()) return;
+        QList<QTextCursor> highlights;
+        if (canFind()) {
+            constexpr int maximumHighlights = 300;
+            int count = 0;
+            QElapsedTimer time;
+            time.start();
+            auto block = view->document()->begin();
+            for (; block.isValid() && count < maximumHighlights && time.elapsed() < 20; block = block.next()) {
+                if (block.length() > previewLineLimit) break;
+                auto matches = pattern.globalMatch(block.text());
+                while (matches.hasNext() && count < maximumHighlights && time.elapsed() < 20) {
+                    const auto matched = matches.next();
+                    ++count;
+                    if (matched.capturedLength() == 0) continue;
+                    QTextCursor selection(block);
+                    selection.setPosition(block.position() + matched.capturedStart());
+                    selection.setPosition(block.position() + matched.capturedEnd(), QTextCursor::KeepAnchor);
+                    highlights << selection;
+                }
+            }
+            if (count >= maximumHighlights) status->setText(tr("%1+ matches").arg(count));
+            else if (block.isValid() || time.elapsed() >= 20) status->setText(tr("Match preview"));
+            else if (count == 0) status->setText(tr("No matches"));
+            else status->setText(count == 1 ? tr("1 match") : tr("%1 matches").arg(count));
+        }
+        if (target() != view) target()->highlightMatches(highlights);
+        view->highlightMatches(std::move(highlights));
+    }
+
+    QString replacementFor(const QRegularExpressionMatch &match) const {
+        const QString value = replacement->text();
+        if (!useRegex->isChecked() || !value.contains('$')) return value;
+        QString result;
+        for (int i = 0; i < value.size(); ++i) {
+            const auto c = value.at(i);
+            if (c == '$' && i + 1 < value.size()) {
+                const auto next = value.at(i + 1);
+                if (next == '$' || next == '&') {
+                    result += next == '$' ? QStringLiteral("$") : match.captured(0);
+                    ++i;
+                    continue;
+                }
+                int group = next.digitValue();
+                if (group >= 0 && group <= pattern.captureCount()) {
+                    ++i;
+                    if (i + 1 < value.size() && value.at(i + 1).isDigit()) {
+                        const int candidate = group * 10 + value.at(i + 1).digitValue();
+                        if (candidate <= pattern.captureCount()) { group = candidate; ++i; }
+                    }
+                    result += match.captured(group);
+                    continue;
+                }
+            }
+            result += c;
+        }
+        return result;
+    }
+
+    void replaceOne() {
+        if (!canFind() || target()->isReadOnly()) return;
+        if (seekMatch) find(false);
+        auto cursor = target()->textCursor();
+        const auto found = matchFrom(cursor.selectionStart(), false);
+        if (found.isNull() || found.selectionStart() != cursor.selectionStart() ||
+            found.selectionEnd() != cursor.selectionEnd()) {
+            find(false);
+            return;
+        }
+        const auto block = view->document()->findBlock(found.selectionStart());
+        const auto match = pattern.match(block.text(), found.selectionStart() - block.position());
+        const bool emptyMatch = !cursor.hasSelection();
+        const QString next = replacementFor(match);
+        if (next != match.captured(0)) cursor.insertText(next);
+        target()->setTextCursor(cursor);
+        lastMatch = emptyMatch ? cursor : QTextCursor{};
+        find(false);
+    }
+
+    void replaceAll() {
+        seekMatch = false;
+        if (!canFind() || target()->isReadOnly() || matchFrom(0, false).isNull()) return;
+        auto *document = view->document();
+        const int line = target()->textCursor().blockNumber();
+        const int column = target()->textCursor().positionInBlock();
+        const qsizetype limit = qMax<qsizetype>(editLimit, document->characterCount());
+        auto tooLarge = [this] {
+            updateHighlights.stop();
+            status->setText(tr("Replacement is too large"));
+        };
+        bool changed = false;
+        QString result;
+        result.reserve(document->characterCount());
+        for (auto block = document->begin(); block.isValid(); block = block.next()) {
+            if (block.blockNumber()) result += '\n';
+            const QString original = block.text();
+            auto matches = pattern.globalMatch(original);
+            int position = 0;
+            while (matches.hasNext()) {
+                const auto match = matches.next();
+                const QString next = replacementFor(match);
+                changed |= next != match.capturedRef(0);
+                const int before = match.capturedStart() - position;
+                if (qsizetype(result.size()) + before + next.size() > limit) {
+                    tooLarge();
+                    return;
+                }
+                result += original.midRef(position, before);
+                result += next;
+                position = match.capturedEnd();
+            }
+            if (qsizetype(result.size()) + original.size() - position > limit) {
+                tooLarge();
+                return;
+            }
+            result += original.midRef(position);
+        }
+        if (!changed) return;
+        QTextCursor cursor(document);
+        cursor.beginEditBlock();
+        cursor.select(QTextCursor::Document);
+        cursor.insertText(result);
+        cursor.endEditBlock();
+        const auto block = document->findBlockByNumber(line);
+        if (block.isValid()) cursor.setPosition(block.position() + qMin(column, block.length() - 1));
+        target()->setTextCursor(cursor);
+        lastMatch = {};
+    }
 };
 
 namespace {
@@ -836,6 +1187,13 @@ Editor::~Editor() {
 
 EditorPage *Editor::page(int index) const { return static_cast<EditorPage *>(widget(index)); }
 QPlainTextEdit *Editor::currentText() const { auto *tab = page(currentIndex()); return tab ? tab->view : nullptr; }
+QPlainTextEdit *Editor::activeText() const {
+    auto *tab = page(currentIndex());
+    if (!tab) return nullptr;
+    if (tab->findOwnsFocus()) return tab->target();
+    auto *focused = dynamic_cast<TextView *>(QApplication::focusWidget());
+    return focused && focused->document() == tab->view->document() ? focused : tab->view;
+}
 QString Editor::currentPath() const { auto *tab = page(currentIndex()); return tab ? tab->path : QString{}; }
 
 QStringList Editor::openPaths() const {
@@ -1055,12 +1413,104 @@ void Editor::pathRemoved(const QString &path) {
 
 void Editor::findText() {
     auto *tab = page(currentIndex());
-    if (!tab) return;
-    QString selected = tab->view->textCursor().selectedText();
-    if (!selected.isEmpty() && !selected.contains(QChar::ParagraphSeparator)) tab->query->setText(selected);
-    tab->search->show();
-    tab->query->setFocus();
-    tab->query->selectAll();
+    if (tab) tab->showFind(static_cast<TextView *>(activeText()), false);
+}
+
+void Editor::replaceText() {
+    auto *tab = page(currentIndex());
+    if (tab) tab->showFind(static_cast<TextView *>(activeText()), true);
+}
+
+void Editor::nextMatch(bool backwards) {
+    auto *tab = page(currentIndex());
+    if (tab) tab->navigateMatch(static_cast<TextView *>(activeText()), backwards);
+}
+
+void Editor::duplicateLine() {
+    auto *view = activeText();
+    if (!view || view->isReadOnly()) return;
+    const auto selection = view->textCursor();
+    const auto blocks = selectedBlocks(selection);
+    const int originalAnchor = selection.anchor();
+    const int originalPosition = selection.position();
+    const int start = blocks.first.position();
+    const int end = blocks.second.position() + blocks.second.length() - 1;
+    QTextCursor cursor(view->document());
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    const QString text = cursor.selectedText().replace(QChar::ParagraphSeparator, '\n');
+    const int offset = end - start + 1;
+    cursor.beginEditBlock();
+    cursor.setPosition(end);
+    cursor.insertText('\n' + text);
+    cursor.endEditBlock();
+    cursor.setPosition(originalAnchor + offset);
+    cursor.setPosition(originalPosition + offset, QTextCursor::KeepAnchor);
+    view->setTextCursor(cursor);
+}
+
+void Editor::deleteLine() {
+    auto *view = activeText();
+    if (!view || view->isReadOnly()) return;
+    auto cursor = view->textCursor();
+    const auto blocks = selectedBlocks(cursor);
+    const auto next = blocks.second.next();
+    const int start = blocks.first.position() - (!next.isValid() && blocks.first.position() > 0 ? 1 : 0);
+    const int end = next.isValid() ? next.position() : view->document()->characterCount() - 1;
+    cursor.beginEditBlock();
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    cursor.endEditBlock();
+    view->setTextCursor(cursor);
+}
+
+void Editor::toggleLineComment() {
+    auto *view = activeText();
+    const QString marker = languageLineComment(currentPath());
+    if (!view || view->isReadOnly() || marker.isEmpty()) return;
+    const auto selection = view->textCursor();
+    const auto blocks = selectedBlocks(selection);
+    int leftmost = std::numeric_limits<int>::max();
+    bool uncomment = true;
+    for (auto block = blocks.first; block.isValid(); block = block.next()) {
+        const QString line = block.text();
+        const int indent = leadingIndent(line).size();
+        if (indent < line.size()) {
+            leftmost = qMin(leftmost, indent);
+            if (line.midRef(indent, marker.size()) != marker) uncomment = false;
+        }
+        if (block == blocks.second) break;
+    }
+    if (leftmost == std::numeric_limits<int>::max()) {
+        if (selection.hasSelection()) return;
+        auto cursor = selection;
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        cursor.insertText(marker + ' ');
+        view->setTextCursor(cursor);
+        return;
+    }
+    QTextCursor cursor(view->document());
+    cursor.beginEditBlock();
+    for (auto block = blocks.first; block.isValid(); block = block.next()) {
+        const QString line = block.text();
+        const int indent = leadingIndent(line).size();
+        if (indent < line.size()) {
+            if (uncomment) {
+                const int end = indent + marker.size();
+                const int spacer = end < line.size() && line.at(end) == ' ' ? 1 : 0;
+                cursor.setPosition(block.position() + indent);
+                cursor.setPosition(block.position() + end + spacer, QTextCursor::KeepAnchor);
+                cursor.removeSelectedText();
+            } else {
+                cursor.setPosition(block.position() + leftmost);
+                cursor.insertText(marker + ' ');
+            }
+        }
+        if (block == blocks.second) break;
+    }
+    cursor.endEditBlock();
+    view->setTextCursor(selection);
 }
 
 QPlainTextEdit *Editor::createSplitView(QWidget *parent) {
@@ -1073,15 +1523,11 @@ QPlainTextEdit *Editor::createSplitView(QWidget *parent) {
 }
 
 void Editor::completeWord() {
-    auto *tab = page(currentIndex());
-    if (!tab) return;
-    auto *focused = dynamic_cast<TextView *>(QApplication::focusWidget());
-    auto *view = focused && focused->document() == tab->view->document() ? focused : tab->view;
-    view->completeWord();
+    if (auto *view = static_cast<TextView *>(activeText())) view->completeWord();
 }
 
 void Editor::goToLine() {
-    auto *view = currentText();
+    auto *view = activeText();
     if (!view) return;
     bool ok = false;
     int line = QInputDialog::getInt(this,tr("Go to line"),tr("Line"),view->textCursor().blockNumber() + 1,1,view->blockCount(),1,&ok);
@@ -1352,11 +1798,8 @@ void Editor::reloadWorkspaceFiles() {
 }
 
 LanguageSnapshot Editor::currentSnapshot() const {
-    auto *tab = page(currentIndex());
-    if (!tab) return {};
-    auto *focused = dynamic_cast<TextView *>(QApplication::focusWidget());
-    auto *view = focused && focused->document() == tab->view->document() ? focused : tab->view;
-    return view->snapshot();
+    const auto *view = static_cast<TextView *>(activeText());
+    return view ? view->snapshot() : LanguageSnapshot{};
 }
 
 void Editor::setDiagnostics(QString path, int revision, QList<SemanticDiagnostic> diagnostics) {

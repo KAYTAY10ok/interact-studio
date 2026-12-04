@@ -54,6 +54,19 @@ studio_warnings(studio_core)
 if(WIN32)
     add_executable(interact-studio WIN32 src/main.cpp)
     set_target_properties(interact-studio PROPERTIES OUTPUT_NAME InteractStudio)
+elseif(APPLE)
+    set(studio_icon "${CMAKE_CURRENT_SOURCE_DIR}/tools/macos/InteractStudio.icns")
+    add_executable(interact-studio MACOSX_BUNDLE src/main.cpp "${studio_icon}")
+    set_source_files_properties("${studio_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set_target_properties(interact-studio PROPERTIES
+        OUTPUT_NAME "Interact Studio"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/tools/macos/Info.plist.in"
+        MACOSX_BUNDLE_BUNDLE_NAME "Interact Studio"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "dev.interactstudio.editor"
+        MACOSX_BUNDLE_ICON_FILE "InteractStudio.icns"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    )
 else()
     add_executable(interact-studio src/main.cpp)
 endif()
@@ -62,20 +75,25 @@ target_compile_definitions(interact-studio PRIVATE INTERACT_STUDIO_VERSION="${PR
 studio_warnings(interact-studio)
 
 if(BUILD_TESTING)
-    # Linux additionally exercises the PTY and all modules via `make check`.
     add_executable(studio-desktop-test tests/desktop_test.cpp)
     target_link_libraries(studio-desktop-test PRIVATE studio_core)
     studio_warnings(studio-desktop-test)
     add_test(NAME desktop-launch COMMAND studio-desktop-test)
     set_tests_properties(desktop-launch PROPERTIES TIMEOUT 20)
-    foreach(module IN ITEMS catalog editor formatting intellisense languages liveserver workspace_git)
+    set(studio_test_modules catalog editor formatting intellisense languages liveserver workspace_git)
+    if(APPLE)
+        list(APPEND studio_test_modules terminal)
+    endif()
+    foreach(module IN LISTS studio_test_modules)
         add_executable(studio-${module}-test tests/${module}_test.cpp)
         target_link_libraries(studio-${module}-test PRIVATE studio_core)
         studio_warnings(studio-${module}-test)
         add_test(NAME ${module} COMMAND studio-${module}-test)
         set_tests_properties(${module} PROPERTIES TIMEOUT 20 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
-    if(WIN32)
+    if(APPLE)
+        set_tests_properties(desktop-launch terminal PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
+    elseif(WIN32)
         add_executable(studio-terminal-test tests/terminal_win_test.cpp)
         target_link_libraries(studio-terminal-test PRIVATE studio_core)
         studio_warnings(studio-terminal-test)

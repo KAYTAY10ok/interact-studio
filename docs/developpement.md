@@ -1,6 +1,26 @@
 # Compiler et tester Interact Studio
 
-La compilation utilise un compilateur C++17 et Qt 5.15. Sous Linux, le terminal intégré repose aussi sur QTermWidget 5.
+La compilation utilise un compilateur C++17 et Qt 5.15. Sous macOS et Linux, le terminal intégré repose sur QTermWidget 5.
+
+## macOS 15
+
+Le build natif crée `Interact Studio.app`. Installez les outils de développement Apple et Qt 5.15. Avec Homebrew, utilisez les commandes suivantes depuis la racine du dépôt.
+
+```sh
+xcode-select --install
+brew install cmake qt@5
+qt_root="$(brew --prefix qt@5)"
+bash tools/setup-macos.sh build/macos-deps "$qt_root"
+cmake -S . -B build/macos -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$qt_root;$PWD/build/macos-deps"
+cmake --build build/macos --parallel 2
+TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" ctest --test-dir build/macos --output-on-failure
+open "build/macos/Interact Studio.app"
+```
+
+Sur Intel, le build GitHub utilise le kit Qt 5.15.2 `clang_64`. Vous pouvez définir `qt_root` sur votre propre installation Qt 5.15 pour l’architecture du Mac. Installez `ripgrep` si vous souhaitez tester l’ouverture rapide et la recherche de projet à partir du build de développement.
+
+Pour produire le ZIP autonome, utilisez `bash tools/package-macos.sh build/macos build/macos-deps "$qt_root" dist`. Le script ajoute les bibliothèques, les ressources du terminal et `ripgrep`, puis vérifie les dépendances, les signatures et le démarrage de l’application.
 
 ## Linux
 
